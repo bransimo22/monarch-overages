@@ -782,6 +782,18 @@
 
   /* ---------- period maths ---------- */
   const monthOf = (week) => week.slice(0, 7);
+  const weekLocked = (state, week) => (((state.periods || {})[monthOf(week)] || {}).status || "") === "locked";
+  function withoutLockedWeeks(state, parsed) {
+    const open = (x) => !weekLocked(state, x.week);
+    if (parsed.weeks.every((w) => !weekLocked(state, w))) return parsed;
+    return {
+      ...parsed,
+      punches: parsed.punches.filter(open),
+      days: parsed.days.filter(open),
+      weekTotals: parsed.weekTotals.filter(open),
+      weeks: parsed.weeks.filter((w) => !weekLocked(state, w)),
+    };
+  }
   const months = (state) => [...new Set(Object.keys(state.weeks).map(monthOf))].sort();
   const weeksIn = (state, month) =>
     Object.keys(state.weeks)
@@ -1093,6 +1105,8 @@
     parseTimesheet,
     buildImport,
     commitImport,
+    weekLocked,
+    withoutLockedWeeks,
     allocateOT,
     calc,
     exportLines,

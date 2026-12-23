@@ -796,7 +796,10 @@ function ImportView({ ctx }) {
   const [drag, setDrag] = useState(false);
   const [done, setDone] = useState(null);
   const file = useRef(null);
-  const built = useMemo(() => (pending ? OM.buildImport(state, pending.parsed, mapping) : null), [pending, mapping, state]);
+  // weeks in a locked month are left out of an import until the Controller unlocks that month
+  const parsed = useMemo(() => (pending ? OM.withoutLockedWeeks(state, pending.parsed) : null), [pending, state.periods]);
+  const lockedWeeks = pending ? pending.parsed.weeks.filter((w) => OM.weekLocked(state, w)) : [];
+  const built = useMemo(() => (pending ? OM.buildImport(state, parsed, mapping) : null), [pending, parsed, mapping, state]);
   const read = async (files) => {
     setErr("");
     setDone(null);
@@ -839,7 +842,10 @@ function ImportView({ ctx }) {
   };
   const commit = () => {
     const who = ctx.who;
-    ctx.setState((s) => OM.commitImport(s, pending.parsed, OM.buildImport(s, pending.parsed, mapping), mapping, who, pending.name));
+    ctx.setState((s) => {
+      const open = OM.withoutLockedWeeks(s, pending.parsed);
+      return open.weeks.length ? OM.commitImport(s, open, OM.buildImport(s, open, mapping), mapping, who, pending.name) : s;
+    });
     ctx.pick(OM.monthOf(built.weeks[built.weeks.length - 1]), built.weeks.length === 1 ? built.weeks[0] : "");
     setDone({ weeks: built.weeks, rows: built.weeks.reduce((a, w) => a + built.rowsByWeek[w].length, 0) });
     setPending(null);
@@ -970,7 +976,15 @@ function ImportView({ ctx }) {
                   React.createElement(
                     "td",
                     { className: "n" },
+                    OM.weekLocked(state, w) &&
+                      React.createElement(
+                        Pill,
+                        { tone: "warn", title: "This month is locked. Unlock it in the Billback manager to replace or remove its weeks." },
+                        React.createElement(Icon, { n: "Lock", s: 11 }),
+                        "Locked",
+                      ),
                     can.import &&
+                      !OM.weekLocked(state, w) &&
                       React.createElement(
                         "button",
                         {
@@ -1004,10 +1018,22 @@ function ImportView({ ctx }) {
   const R = built.recon,
     ok = Math.abs(R.diff) < 0.02,
     replace = built.weeks.filter((w) => state.weeks[w]);
-  const blocked = built.unmatchedSites.some((u) => !u.choice);
+  const blocked = !built.weeks.length || built.unmatchedSites.some((u) => !u.choice);
+  const lockedMonths = [...new Set(lockedWeeks.map(OM.monthOf))].map(OM.monthName).join(" and ");
   return React.createElement(
     "div",
     { className: "flex flex-col h-full min-h-0" },
+    lockedWeeks.length > 0 &&
+      React.createElement(
+        "div",
+        { id: "import-locked", className: "mb-2 bg-warnbg text-warn rounded px-3 py-1.5 flex items-center gap-2" },
+        React.createElement(Icon, { n: "Lock" }),
+        lockedMonths +
+          " is locked, so week ending " +
+          lockedWeeks.map(OM.fmtWeek).join(", ") +
+          (built.weeks.length ? " will be left out. The other weeks can still be imported." : " cannot be imported.") +
+          " To change it, the Controller unlocks the month in the Billback manager first.",
+      ),
     React.createElement(
       Bar,
       {
@@ -1050,13 +1076,13 @@ function ImportView({ ctx }) {
         " to ",
         pending.parsed.to,
         ", week ending ",
-        built.weeks.map(OM.fmtWeek).join(", "),
+        built.weeks.map(OM.fmtWeek).join(", ") || "none",
       ),
     ),
     React.createElement(
       "div",
       { className: "flex flex-wrap gap-2 mb-2" },
-      React.createElement(Stat, { label: "Punch rows", value: pending.parsed.punches.length, sub: built.people.length + " employees" }),
+      React.createElement(Stat, { label: "Punch rows", value: parsed.punches.length, sub: built.people.length + " employees" }),
       React.createElement(Stat, { label: "Worked hrs", value: R.worked.toFixed(2) }),
       React.createElement(Stat, { label: "PTO hrs", value: R.pto.toFixed(2) }),
       React.createElement(Stat, { label: "Overtime hrs", value: R.ot.toFixed(2), sub: "Report says " + R.reportOT.toFixed(2) }),
@@ -1775,6 +1801,8 @@ function Billback({ ctx }) {
     );
   const doExport = () => {
     saveFile("Monarch-billbacks-" + month + ".csv", OM.toCSV(OM.exportLines(state, c)), setFile);
+    // re-exporting a locked month, or exporting from a view-only role, does not change the record
+    if (!edit) return;
     setPeriod(
       (p) => ({ ...p, exported: { by: ctx.who.name, at: new Date().toISOString(), total: OM.r2(c.tot.total) } }),
       "Exported billbacks",
@@ -4129,7 +4157,7 @@ function Admin({ ctx }) {
                       d.employees.length +
                       " employees, " +
                       Object.keys(d.weeks).length +
-                      " weeks of timesheets. Everything currently here is replaced.",
+                      " weeks of timesheets. Everything currently here is replaced, including locked months.",
                     () => ctx.update(() => ({ ...EMPTY_STATE(), ...d }), "Restored backup", f.name),
                   );
                 } catch (e) {
@@ -4154,7 +4182,7 @@ function Admin({ ctx }) {
             onClick: () =>
               ctx.confirm(
                 window.OM_SEED ? "Reset everything to the September starting data?" : "Clear all data?",
-                "All imports, edits, rates and adjustments are discarded. Download a backup first if you may need them.",
+                "All imports, edits, rates and adjustments are discarded, including locked months. Download a backup first if you may need them.",
                 ctx.reset,
               ),
           },
