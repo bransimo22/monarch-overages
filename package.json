@@ -1,0 +1,11 @@
+{
+  "name": "monarch-overages",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Staffing overage and billback tracker for Monarch Realty Group",
+  "scripts": {
+    "css": "tailwindcss -c tailwind.config.js -i styles.css -o docs/app.css --minify",
+    "format": "prettier --write docs/app.js docs/engine.js"
+  },
+  "devDependencies": { "prettier": "3.3.3", "tailwindcss": "3.4.17" }
+}

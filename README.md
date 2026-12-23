@@ -1,0 +1,50 @@
+# Monarch Staffing Overages
+
+Tracks building staffing hours against budget, works out overtime, sick, vacation and budget-overage billbacks, and exports invoice lines.
+
+The site is served by GitHub Pages from the `docs/` folder on `main`.
+
+## Data and privacy
+
+This repository and the site contain **no company data**. Anyone with the link can open the site, but it starts empty: properties, budgets, employees, pay rates and timesheets are kept only in the browser they are entered in.
+
+- Move data between browsers, or keep a copy, with **Rules and change log > Data > Download backup / Restore from backup**. Keep a backup after each month-end.
+- Never commit timesheet exports, workbooks or backup files. `.gitignore` blocks the usual file types.
+
+## Month-end process
+
+The app opens on **Month-end steps**, which lists the nine steps in order and ticks off the ones it can check:
+
+1. Update rates, staff, buildings and budgets that changed
+2. Import the Timesheets Employee(s) Report for every week
+3. Set up new employees and properties
+4. Review and correct the ledger
+5. Review budget variances
+6. Clear items billing at $0
+7. Apply adjustments, credits and re-classes
+8. Export invoice lines and record invoice numbers
+9. Lock the month
+
+To re-run a month, unlock it, import the corrected file (it replaces only the weeks in that file), redo any manual ledger corrections for those weeks, export again and lock.
+
+## Billing rules
+
+Set under **Rules and change log**:
+
+| Charge | Formula |
+|---|---|
+| Overtime | OT hrs x (rate + supplement) x 1.5 x 1.45 |
+| Sick, vacation | hrs x rate x 1.45 |
+| Budget overage | hrs over budget for the month x rate x 1.15 x 1.3, or x a flat rate |
+
+Property terms then remove what a building does not pay for (OT-only buildings, internal properties). Salaried employees' overtime is billed as regular hours. Overtime worked across several buildings is shared between the buildings that were over budget that week. Rates and budgets changed after a month is locked do not change that month.
+
+## Code
+
+No build step: `docs/` is the site and the source.
+
+- `docs/engine.js`: Timesheets parsing, overtime split and all billing maths (no UI)
+- `docs/app.js`: React screens
+- `docs/app.css`: built from `styles.css` with Tailwind. After adding new Tailwind classes to `app.js`, run `npm install` then `npm run css`.
+
+React 18 and Lucide icons load from public CDNs.

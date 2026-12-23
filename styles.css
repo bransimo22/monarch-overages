@@ -1,0 +1,27 @@
+@tailwind base; @tailwind components; @tailwind utilities;
+/* Layout: fixed sidebar + one scrolling grid per module. Dense 12px ledger type, tabular numerals. */
+:root { --bg:#f3f4f7; --panel:#ffffff; --line:#dde1e8; --ink:#1a2130; --mute:#626d80; --head:#e9ecf1; --accent:#0e5f73; --accent-bg:#dff0f4; --over:#b3261e; --over-bg:#fce9e7; --under:#17703d; --under-bg:#e2f3e8; --warn:#8a5d00; --warn-bg:#fdf1cf; --side:#152029; --side-ink:#c9d3dc; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#11151b; --panel:#181d25; --line:#2b323e; --ink:#e5e9f0; --mute:#97a2b4; --head:#1f2530; --accent:#62c4d8; --accent-bg:#14323a; --over:#ff8d7e; --over-bg:#3b1c19; --under:#62d192; --under-bg:#14301f; --warn:#f1c453; --warn-bg:#3a2e0d; --side:#0c1116; --side-ink:#aab6c2; color-scheme: dark; } }
+:root[data-theme="dark"] { --bg:#11151b; --panel:#181d25; --line:#2b323e; --ink:#e5e9f0; --mute:#97a2b4; --head:#1f2530; --accent:#62c4d8; --accent-bg:#14323a; --over:#ff8d7e; --over-bg:#3b1c19; --under:#62d192; --under-bg:#14301f; --warn:#f1c453; --warn-bg:#3a2e0d; --side:#0c1116; --side-ink:#aab6c2; color-scheme: dark; }
+html, body, #root { height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: "IBM Plex Sans", system-ui, "Segoe UI", sans-serif; font-size: 12px; line-height: 16px; -webkit-font-smoothing: antialiased; }
+@layer components {
+  .grid-wrap { @apply flex-1 min-h-0 overflow-auto border border-line bg-panel rounded; }
+  .tbl { @apply w-full border-separate border-spacing-0 text-xs; font-variant-numeric: tabular-nums; }
+  .tbl thead th { @apply sticky top-0 z-10 bg-head text-left font-semibold text-mute uppercase tracking-wide px-2 py-1 border-b border-line whitespace-nowrap; font-size: 10.5px; }
+  .tbl td { @apply px-2 py-[3px] border-b border-line align-middle; }
+  .tbl tbody tr.row:hover > td { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
+  .tbl tfoot td { @apply sticky bottom-0 z-10 bg-head font-semibold border-t border-line; }
+  .tbl .n { @apply text-right whitespace-nowrap; }
+  .btn { @apply inline-flex items-center gap-1 px-2 py-1 rounded border border-line bg-panel text-xs font-medium text-ink whitespace-nowrap; }
+  .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .btn:disabled { @apply opacity-45 cursor-not-allowed; }
+  .btn-p { @apply inline-flex items-center gap-1 px-2.5 py-1 rounded border text-xs font-semibold whitespace-nowrap; background: var(--accent); border-color: var(--accent); color: var(--panel); }
+  .btn-p:disabled { @apply opacity-45 cursor-not-allowed; }
+  .inp { @apply px-1.5 py-[3px] rounded border border-line bg-panel text-xs text-ink min-w-0; }
+  .cell { @apply w-full px-1 py-[2px] rounded border border-transparent bg-transparent text-xs text-ink min-w-0; font-variant-numeric: tabular-nums; }
+  .cell:hover:not(:disabled) { border-color: var(--line); background: var(--panel); }
+  .cell:focus, .inp:focus, .btn:focus-visible, .btn-p:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+  .cell:disabled { @apply cursor-default; color: inherit; opacity: 1; }
+  .pill { @apply inline-flex items-center gap-1 px-1.5 rounded-sm font-semibold whitespace-nowrap; font-size: 10.5px; line-height: 16px; }
+}

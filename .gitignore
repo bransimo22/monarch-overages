@@ -1,0 +1,9 @@
+node_modules/
+# Company data never goes in this repository: the site is public.
+*.xlsx
+*.xls
+*.csv
+*backup*.json
+seed.js
+updates.js
+data/
