@@ -8,6 +8,8 @@ The site is served by GitHub Pages from the `docs/` folder on `main`.
 
 This repository and the site contain **no company data**. Anyone with the link can open the site, but it starts empty: properties, budgets, employees, pay rates and timesheets are kept only in the browser they are entered in.
 
+With a shared database connected (see below), data lives there instead and everyone signs in.
+
 - Move data between browsers, or keep a copy, with **Rules and change log > Data > Download backup / Restore from backup**. Keep a backup after each month-end.
 - Never commit timesheet exports, workbooks or backup files. `.gitignore` blocks the usual file types.
 
@@ -39,12 +41,28 @@ Set under **Rules and change log**:
 
 Property terms then remove what a building does not pay for (OT-only buildings, internal properties). Salaried employees' overtime is billed as regular hours. Overtime worked across several buildings is shared between the buildings that were over budget that week. Rates and budgets changed after a month is locked do not change that month.
 
+## Shared database and logins
+
+Off until `docs/config.js` holds a Supabase project URL and publishable key. Both are safe to publish; never add a secret or service_role key.
+
+1. Run `database/schema.sql` in the Supabase SQL editor. It is safe to run again after an update.
+2. In Authentication, turn off new sign-ups, then add a user for the first Controller.
+3. Run the last line of `schema.sql` with that email.
+4. Fill in `docs/config.js` and push.
+5. The Controller restores a backup, then adds colleagues under **Rules and change log > Team**.
+
+The browser has no direct access to the tables. Every read and save goes through functions that check the sign-in, the role and the month lock. Two people changing the same week at once both keep their changes.
+
+`tests/rules.mjs` checks those rules against `tests/mock.mjs`, a local Postgres running the same schema.
+
 ## Code
 
 No build step: `docs/` is the site and the source.
 
 - `docs/engine.js`: Timesheets parsing, overtime split and all billing maths (no UI)
 - `docs/app.js`: React screens
+- `docs/cloud.js`: sign-in, shared saving and conflict handling
+- `docs/vendor/`: React, Lucide icons and the Supabase client
 - `docs/app.css`: built from `styles.css` with Tailwind. After adding new Tailwind classes to `app.js`, run `npm install` then `npm run css`.
 
-React 18 and Lucide icons load from public CDNs.
+No scripts load from other sites.

@@ -1,11 +1,16 @@
 {
   "name": "monarch-overages",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Staffing overage and billback tracker for Monarch Realty Group",
   "scripts": {
     "css": "tailwindcss -c tailwind.config.js -i styles.css -o docs/app.css --minify",
-    "format": "prettier --write docs/app.js docs/engine.js"
+    "format": "prettier --write docs/app.js docs/engine.js",
+    "test": "cd tests && (node mock.mjs & echo $! > /tmp/mock.pid; sleep 8; node rules.mjs; kill $(cat /tmp/mock.pid))"
   },
-  "devDependencies": { "prettier": "3.3.3", "tailwindcss": "3.4.17" }
+  "devDependencies": {
+    "prettier": "3.3.3",
+    "tailwindcss": "3.4.17",
+    "@electric-sql/pglite": "0.5.17"
+  }
 }

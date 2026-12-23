@@ -3879,7 +3879,9 @@ function Admin({ ctx }) {
         ["rules", "Billing rules"],
         ["audit", "Change log (" + (state.audit || []).length + ")"],
         ["data", "Data"],
-      ].map(([k, l]) => React.createElement("button", { key: k, className: tab === k ? "btn-p" : "btn", onClick: () => setTab(k) }, l)),
+      ]
+        .concat(ctx.storeMode === "cloud" && edit ? [["team", "Team"]] : [])
+        .map(([k, l]) => React.createElement("button", { key: k, className: tab === k ? "btn-p" : "btn", onClick: () => setTab(k) }, l)),
     ),
     tab === "rules" &&
       React.createElement(
@@ -4073,6 +4075,7 @@ function Admin({ ctx }) {
           ),
         ),
       ),
+    tab === "team" && React.createElement(Team, { ctx }),
     tab === "data" &&
       React.createElement(
         "div",
@@ -4081,11 +4084,13 @@ function Admin({ ctx }) {
           "p",
           null,
           React.createElement("span", { className: "font-semibold" }, "Where changes are kept: "),
-          ctx.storeMode === "shared"
-            ? "in this page's shared database. Anyone you share the page with as a contributor sees the same data. Two people editing the same section at once: the last save wins."
-            : ctx.storeMode === "local"
-              ? "in this browser only. Other people and other devices do not see them. Download a backup regularly."
-              : "nowhere. This view cannot store data, so changes are lost when the page closes.",
+          ctx.storeMode === "cloud"
+            ? "in the shared database. Everyone on the team works on the same data, and changes from other people appear within a few seconds."
+            : ctx.storeMode === "shared"
+              ? "in this page's shared database. Anyone you share the page with as a contributor sees the same data. Two people editing the same section at once: the last save wins."
+              : ctx.storeMode === "local"
+                ? "in this browser only. Other people and other devices do not see them. Download a backup regularly."
+                : "nowhere. This view cannot store data, so changes are lost when the page closes.",
         ),
         React.createElement(
           "p",
@@ -4158,7 +4163,7 @@ function Admin({ ctx }) {
                       " employees, " +
                       Object.keys(d.weeks).length +
                       " weeks of timesheets. Everything currently here is replaced, including locked months.",
-                    () => ctx.update(() => ({ ...EMPTY_STATE(), ...d }), "Restored backup", f.name),
+                    () => ctx.update(() => ({ ...EMPTY_STATE(), ...d }), "Restored backup", f.name, { replace: true }),
                   );
                 } catch (e) {
                   ctx.confirm("That file is not a backup from this app", "Choose a .json file made with Download backup.", () => {});
@@ -4171,6 +4176,32 @@ function Admin({ ctx }) {
               React.createElement(Icon, { n: "Upload" }),
               "Restore from backup",
             ),
+            ctx.storeMode === "cloud" &&
+              edit &&
+              (ls.get("om-state-v1", {}).properties || []).length > 0 &&
+              React.createElement(
+                "button",
+                {
+                  id: "copy-local",
+                  className: "btn",
+                  onClick: () => {
+                    const d = ls.get("om-state-v1", {});
+                    ctx.confirm(
+                      "Replace the shared data with this browser's data?",
+                      "This browser still holds " +
+                        d.properties.length +
+                        " properties, " +
+                        d.employees.length +
+                        " employees and " +
+                        Object.keys(d.weeks).length +
+                        " weeks from before the shared database. Everything in the shared database is replaced, for everyone.",
+                      () => ctx.update(() => ({ ...EMPTY_STATE(), ...d }), "Loaded data from a browser", "", { replace: true }),
+                    );
+                  },
+                },
+                React.createElement(Icon, { n: "Upload" }),
+                "Use the data saved in this browser",
+              ),
           ),
         ),
         React.createElement(
@@ -4253,6 +4284,215 @@ function UpdateReport({ u }) {
     ),
   );
 }
+const h = React.createElement;
+const Field = ({ label, ...p }) =>
+  h("label", { className: "flex flex-col gap-0.5" }, label, h("input", { ...p, className: "inp !py-1.5 " + (p.className || "") }));
+const Center = ({ children }) =>
+  h(
+    "div",
+    { className: "h-full flex items-center justify-center p-4" },
+    h(
+      "div",
+      { className: "bg-panel border border-line rounded p-5 w-full max-w-sm space-y-3" },
+      h(
+        "div",
+        null,
+        h("h1", { className: "font-disp font-semibold text-[17px] leading-6" }, "Monarch Realty"),
+        h("p", { className: "text-mute" }, "Staffing overages"),
+      ),
+      children,
+    ),
+  );
+const Err = ({ children }) => h("div", { role: "alert", className: "bg-overbg text-over rounded px-3 py-1.5" }, children);
+function SignIn({ onDone, note }) {
+  const [email, setEmail] = useState("");
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async (e) => {
+    e.preventDefault();
+    setErr("");
+    setBusy(true);
+    try {
+      await Cloud.signIn(email, pw);
+      onDone();
+    } catch (x) {
+      setErr(x.message);
+      setBusy(false);
+    }
+  };
+  return h(
+    Center,
+    null,
+    note && h("p", { className: "text-mute" }, note),
+    h(
+      "form",
+      { onSubmit: go, className: "space-y-2.5" },
+      h(Field, {
+        label: "Email",
+        id: "login-email",
+        type: "email",
+        autoComplete: "username",
+        required: true,
+        value: email,
+        onChange: (e) => setEmail(e.target.value),
+      }),
+      h(Field, {
+        label: "Password",
+        id: "login-pw",
+        type: "password",
+        autoComplete: "current-password",
+        required: true,
+        value: pw,
+        onChange: (e) => setPw(e.target.value),
+      }),
+      err && h(Err, null, err),
+      h("button", { id: "login-go", type: "submit", className: "btn-p", disabled: busy }, busy ? "Signing in" : "Sign in"),
+    ),
+    h("p", { className: "text-mute" }, "Forgot your password, or need access? Ask the Controller."),
+  );
+}
+function PasswordForm({ onDone }) {
+  const [a, setA] = useState("");
+  const [b, setB] = useState("");
+  const [msg, setMsg] = useState(null);
+  const go = async (e) => {
+    e.preventDefault();
+    if (a.length < 10) return setMsg(["err", "Use at least 10 characters."]);
+    if (a !== b) return setMsg(["err", "The two passwords do not match."]);
+    try {
+      await Cloud.changePassword(a);
+      setMsg(["ok", "Password changed."]);
+      setTimeout(onDone, 900);
+    } catch (x) {
+      setMsg(["err", x.message]);
+    }
+  };
+  const f = (label, id, v, set) =>
+    h(Field, { label, id, type: "password", autoComplete: "new-password", value: v, onChange: (e) => set(e.target.value) });
+  return h(
+    "form",
+    { onSubmit: go, className: "space-y-2.5" },
+    f("New password", "pw-new", a, setA),
+    f("New password again", "pw-again", b, setB),
+    msg && (msg[0] === "err" ? h(Err, null, msg[1]) : h("div", { className: "bg-underbg text-under rounded px-3 py-1.5" }, msg[1])),
+    h("button", { id: "pw-go", type: "submit", className: "btn-p" }, "Change password"),
+  );
+}
+function Team({ ctx }) {
+  const [list, setList] = useState(null);
+  const [err, setErr] = useState("");
+  const [f, setF] = useState({ email: "", name: "", role: "clerk" });
+  const run = (p) => p.then((r) => (setList(r), setErr(""), true)).catch((e) => (setErr(e.message), false));
+  useEffect(() => {
+    run(Cloud.team());
+  }, []);
+  const roles = Object.keys(ROLES).map((r) => [r, ROLES[r]]);
+  const add = async (e) => {
+    e.preventDefault();
+    if (await run(Cloud.teamSet(f.email, f.name, f.role))) setF({ email: "", name: "", role: "clerk" });
+  };
+  return h(
+    "div",
+    { className: "overflow-auto max-w-4xl space-y-3" },
+    err && h(Err, null, err),
+    h(
+      "div",
+      { className: "bg-panel border border-line rounded" },
+      h(
+        "table",
+        { className: "tbl" },
+        h(
+          "thead",
+          null,
+          h(
+            "tr",
+            null,
+            ["Name", "Email", "Role", "Login", "Last sign-in", ""].map((t, i) => h("th", { key: i }, t)),
+          ),
+        ),
+        h(
+          "tbody",
+          null,
+          (list || []).map((m) => {
+            const me = m.email === ctx.me.email;
+            return h(
+              "tr",
+              { key: m.email, className: "row" },
+              h("td", null, h(Edit, { value: m.name, placeholder: "Name", onCommit: (v) => run(Cloud.teamSet(m.email, v, m.role)) })),
+              h("td", null, m.email, me && h("span", { className: "text-mute" }, " (you)")),
+              h(
+                "td",
+                null,
+                h(Sel, {
+                  className: "!w-44",
+                  value: m.role,
+                  disabled: me,
+                  title: "Role for " + m.email,
+                  onChange: (v) => run(Cloud.teamSet(m.email, m.name, v)),
+                  options: roles,
+                }),
+              ),
+              h("td", null, m.login ? h(Pill, { tone: "under" }, "Created") : h(Pill, { tone: "warn" }, "Not created yet")),
+              h("td", { className: "text-mute" }, m.lastSignIn ? new Date(m.lastSignIn).toLocaleString() : "Never"),
+              h(
+                "td",
+                { className: "n" },
+                !me &&
+                  h(
+                    "button",
+                    {
+                      className: "btn !py-0.5",
+                      title: "Remove " + m.email,
+                      onClick: () =>
+                        ctx.confirm(
+                          "Remove " + (m.name || m.email) + "?",
+                          "They lose access straight away. Nothing they entered is deleted.",
+                          () => run(Cloud.teamRemove(m.email)),
+                        ),
+                    },
+                    h(Icon, { n: "Trash2", s: 12 }),
+                  ),
+              ),
+            );
+          }),
+          !list && !err && h("tr", null, h("td", { colSpan: 6, className: "text-mute" }, "Loading the team...")),
+        ),
+      ),
+    ),
+    h(
+      "form",
+      { onSubmit: add, className: "flex flex-wrap gap-2 items-end" },
+      h(Field, { label: "Name", id: "team-name", value: f.name, onChange: (e) => setF({ ...f, name: e.target.value }) }),
+      h(Field, {
+        label: "Email",
+        id: "team-email",
+        type: "email",
+        required: true,
+        value: f.email,
+        onChange: (e) => setF({ ...f, email: e.target.value }),
+      }),
+      h(
+        "label",
+        { className: "flex flex-col gap-0.5" },
+        "Role",
+        h(Sel, {
+          id: "team-role",
+          className: "inp !py-1.5 !w-44",
+          value: f.role,
+          onChange: (v) => setF({ ...f, role: v }),
+          options: roles,
+        }),
+      ),
+      h("button", { id: "team-add", type: "submit", className: "btn-p" }, h(Icon, { n: "Plus" }), "Add to team"),
+    ),
+    h(
+      "p",
+      { className: "text-mute", style: { maxWidth: "80ch" } },
+      "Each person needs two things: a place on this list, which sets what they can do, and a login. Create the login in Supabase under Authentication, Users, Add user, with the same email and a temporary password. They can then change it with the Password button at the top of the page.",
+    ),
+  );
+}
 const NAV = [
   ["steps", "Month-end steps", "ListChecks"],
   ["import", "Import timesheets", "Upload"],
@@ -4267,12 +4507,16 @@ const route = () => {
   const h = (location.hash || "").replace("#", "");
   return NAV.some((n) => n[0] === h) ? h : "steps";
 };
-function App() {
+function App({ me, onSignOut }) {
+  const shared = !!me;
   const [state, setRaw] = useState(null);
   const [view, setView] = useState(route());
   const [status, setStatus] = useState(["loading", ""]);
-  const [role, setRole] = useState(ls.get("om-role", "controller"));
-  const [name, setName] = useState(ls.get("om-name", ""));
+  const [roleSel, setRole] = useState(ls.get("om-role", "controller"));
+  const [nameSel, setName] = useState(ls.get("om-name", ""));
+  const [meNow, setMe] = useState(me);
+  const role = shared ? meNow.role : roleSel,
+    name = shared ? meNow.name || meNow.email : nameSel;
   const [month, setMonth] = useState("");
   const [week, setWeek] = useState("");
   const [dialog, setDialog] = useState(null);
@@ -4283,6 +4527,44 @@ function App() {
   whoRef.current = who;
   useEffect(() => {
     let live = true;
+    if (shared) {
+      const say = (title2, body) => setDialog({ title: title2, body, ok: "Close" });
+      Cloud.start(
+        {
+          state: (s) => live && setRaw(s),
+          status: (a, b) => live && setStatus([a, b || ""]),
+          me: (m) => live && setMe((o) => (o.role === m.role && o.name === m.name ? o : m)),
+          notice: (t) => live && say("A change was not applied", t),
+          refused: (t) => live && say("That change was not saved", t),
+          signedOut: () => onSignOut("Your access has been removed. Ask the Controller if that is a mistake."),
+        },
+        EMPTY_STATE,
+      ).then(
+        () =>
+          live &&
+          setRaw((s) => {
+            const m = s ? OM.months(s) : [];
+            setMonth(m[m.length - 1] || thisMonth());
+            return s;
+          }),
+        (e) => {
+          if (!live) return;
+          if (e.message === "OM_NOT_MEMBER")
+            onSignOut("You are signed in, but not on the team list yet. Ask the Controller to add your email.");
+          else setStatus(["failed", e.message]);
+        },
+      );
+      const warn = (e) => Cloud.unsaved() && e.preventDefault();
+      const back = () => !document.hidden && Cloud.refresh();
+      window.addEventListener("beforeunload", warn);
+      document.addEventListener("visibilitychange", back);
+      return () => {
+        live = false;
+        Cloud.stop();
+        window.removeEventListener("beforeunload", warn);
+        document.removeEventListener("visibilitychange", back);
+      };
+    }
     store.load().then((s) => {
       if (!live) return;
       let init = s || STARTER();
@@ -4310,16 +4592,16 @@ function App() {
     window.addEventListener("hashchange", f);
     return () => window.removeEventListener("hashchange", f);
   }, []);
-  const apply = useCallback((fn) => setRaw((prev) => fn(prev) || prev), []);
+  const apply = useCallback((fn, opts) => (shared ? Cloud.apply(fn, opts) : setRaw((prev) => fn(prev) || prev)), []);
   useEffect(() => {
-    if (state) store.save(state, (a, b) => setStatus([a, b || ""]));
+    if (state && !shared) store.save(state, (a, b) => setStatus([a, b || ""]));
   }, [state]);
   const update = useCallback(
-    (fn, action, detail) =>
+    (fn, action, detail, opts) =>
       apply((prev) => {
         const next = fn(prev);
         return next === prev ? prev : { ...next, audit: OM.audit(prev, whoRef.current, action, detail) };
-      }),
+      }, opts),
     [apply],
   );
   const go = (v) => {
@@ -4355,7 +4637,14 @@ function App() {
             { className: "text-center" },
             React.createElement("p", { className: "mb-2" }, "No timesheets on file yet."),
           )
-        : "Loading overage data...",
+        : status[0] === "failed"
+          ? React.createElement(
+              "div",
+              { className: "text-center space-y-2" },
+              React.createElement("p", null, "The shared data could not be loaded. " + status[1]),
+              React.createElement("button", { className: "btn", onClick: () => location.reload() }, "Try again"),
+            )
+          : "Loading overage data...",
     );
   const can = {};
   for (const k of Object.keys(CAN)) can[k] = CAN[k].includes(role);
@@ -4387,24 +4676,28 @@ function App() {
     go,
     update,
     setState: apply,
-    storeMode: store.mode,
+    storeMode: shared ? "cloud" : store.mode,
+    me: meNow,
     confirm: (title2, body, yes) => setDialog({ title: title2, body, yes }),
     pick: (m, w) => {
       setMonth(m);
       setWeek(w || "");
     },
     reset: () =>
-      apply(() => ({
-        ...STARTER(),
-        audit: OM.audit(
-          { audit: [] },
-          whoRef.current,
-          "Reset data",
-          window.OM_SEED ? "Back to the September starting data" : "Cleared all data",
-        ),
-      })),
+      apply(
+        () => ({
+          ...STARTER(),
+          audit: OM.audit(
+            { audit: [] },
+            whoRef.current,
+            "Reset data",
+            window.OM_SEED ? "Back to the September starting data" : "Cleared all data",
+          ),
+        }),
+        { replace: true },
+      ),
   };
-  const notice = Object.entries(state.updateReports || {}).find(([, v]) => !v.seen);
+  const notice = (!shared || can.master) && Object.entries(state.updateReports || {}).find(([, v]) => !v.seen);
   const seeUpdate = (id) =>
     setDialog({
       title: state.updateReports[id].label,
@@ -4535,42 +4828,79 @@ function App() {
           st === "saving"
             ? "Saving"
             : st === "error"
-              ? "Could not save (" + status[1] + ")"
+              ? shared
+                ? "Offline: " + status[1]
+                : "Could not save (" + status[1] + ")"
               : st === "memory"
                 ? "Changes are not being saved"
-                : store.mode === "shared"
+                : shared || store.mode === "shared"
                   ? "Saved"
                   : "Saved in this browser",
         ),
-        React.createElement(
-          "label",
-          { className: "flex items-center gap-1 text-mute" },
-          "Working as",
+        shared &&
           React.createElement(
-            "select",
-            {
-              id: "sel-role",
-              className: "inp font-semibold",
-              value: role,
-              onChange: (e) => {
-                setRole(e.target.value);
-                ls.set("om-role", e.target.value);
+            "span",
+            { className: "flex items-center gap-1.5" },
+            React.createElement("span", { id: "me-name", className: "font-semibold", title: meNow.email }, name),
+            React.createElement(Pill, { tone: "accent" }, ROLES[role]),
+            React.createElement(
+              "button",
+              {
+                id: "me-password",
+                className: "btn",
+                onClick: () =>
+                  setDialog({ title: "Change your password", body: h(PasswordForm, { onDone: () => setDialog(null) }), ok: "Close" }),
               },
-            },
-            Object.keys(ROLES).map((r) => React.createElement("option", { key: r, value: r }, ROLES[r])),
+              "Password",
+            ),
+            React.createElement(
+              "button",
+              {
+                id: "me-signout",
+                className: "btn",
+                onClick: () =>
+                  Cloud.unsaved()
+                    ? setDialog({
+                        title: "Sign out with unsaved changes?",
+                        body: "Your last change has not reached the shared database yet and would be lost.",
+                        yes: () => onSignOut(""),
+                      })
+                    : onSignOut(""),
+              },
+              "Sign out",
+            ),
           ),
-        ),
-        React.createElement("input", {
-          id: "who-name",
-          className: "inp w-28",
-          value: name,
-          onChange: (e) => {
-            setName(e.target.value);
-            ls.set("om-name", e.target.value);
-          },
-          placeholder: "Your name",
-          "aria-label": "Your name for the change log",
-        }),
+        !shared &&
+          React.createElement(
+            "label",
+            { className: "flex items-center gap-1 text-mute" },
+            "Working as",
+            React.createElement(
+              "select",
+              {
+                id: "sel-role",
+                className: "inp font-semibold",
+                value: role,
+                onChange: (e) => {
+                  setRole(e.target.value);
+                  ls.set("om-role", e.target.value);
+                },
+              },
+              Object.keys(ROLES).map((r) => React.createElement("option", { key: r, value: r }, ROLES[r])),
+            ),
+          ),
+        !shared &&
+          React.createElement("input", {
+            id: "who-name",
+            className: "inp w-28",
+            value: name,
+            onChange: (e) => {
+              setName(e.target.value);
+              ls.set("om-name", e.target.value);
+            },
+            placeholder: "Your name",
+            "aria-label": "Your name for the change log",
+          }),
       ),
       React.createElement(
         "main",
@@ -4665,4 +4995,35 @@ class Boundary extends React.Component {
       : this.props.children;
   }
 }
-ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(Boundary, null, React.createElement(App, null)));
+// With a database set in config.js, everyone signs in first. Without one, the app keeps its data in this browser.
+function Root() {
+  const [phase, setPhase] = useState(Cloud.enabled ? "checking" : "local");
+  const [note, setNote] = useState("");
+  const [visit, setVisit] = useState(0);
+  useEffect(() => {
+    if (!Cloud.enabled) return;
+    Cloud.init((signedIn) => !signedIn && setPhase("out")).then(
+      (signedIn) => setPhase(signedIn ? "in" : "out"),
+      () => setPhase("out"),
+    );
+  }, []);
+  const signOut = useCallback((why) => {
+    setNote(why || "");
+    Cloud.signOut()
+      .catch(() => {})
+      .then(() => setPhase("out"));
+  }, []);
+  if (phase === "local") return h(App, null);
+  if (phase === "checking") return h("div", { className: "h-full flex items-center justify-center text-mute" }, "Loading...");
+  if (phase === "out")
+    return h(SignIn, {
+      note,
+      onDone: () => {
+        setNote("");
+        setVisit((v) => v + 1);
+        setPhase("in");
+      },
+    });
+  return h(App, { key: visit, me: { email: "", name: "", role: "none" }, onSignOut: signOut });
+}
+ReactDOM.createRoot(document.getElementById("root")).render(h(Boundary, null, h(Root)));
