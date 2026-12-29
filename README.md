@@ -43,7 +43,7 @@ Property terms then remove what a building does not pay for (OT-only buildings, 
 
 ## Shared database and logins
 
-Off until `docs/config.js` holds a Supabase project URL and publishable key. Both are safe to publish; never add a secret or service_role key.
+On when `docs/config.js` holds a Supabase project URL and publishable key. Both are safe to publish; never add a secret or service_role key.
 
 1. Run `database/schema.sql` in the Supabase SQL editor. It is safe to run again after an update.
 2. In Authentication, turn off new sign-ups, then add a user for the first Controller.
@@ -56,6 +56,8 @@ The browser has no direct access to the tables. Every read and save goes through
 `tests/rules.mjs` checks those rules against `tests/mock.mjs`, a local Postgres running the same schema.
 
 ## Code
+
+When you change a file in `docs/`, raise the `?v=` number in `docs/index.html` so browsers fetch the new copy.
 
 No build step: `docs/` is the site and the source.
 
