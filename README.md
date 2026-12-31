@@ -15,17 +15,18 @@ With a shared database connected (see below), data lives there instead and every
 
 ## Month-end process
 
-The app opens on **Month-end steps**, which lists the nine steps in order and ticks off the ones it can check:
+The app opens on **Month-end steps**, which lists the ten steps in order and ticks off the ones it can check:
 
 1. Update rates, staff, buildings and budgets that changed
 2. Import the Timesheets Employee(s) Report for every week
-3. Set up new employees and properties
-4. Review and correct the ledger
-5. Review budget variances
-6. Clear items billing at $0
-7. Apply adjustments, credits and re-classes
-8. Export invoice lines and record invoice numbers
-9. Lock the month
+3. Confirm this month's holidays
+4. Set up new employees and properties
+5. Review and correct the ledger
+6. Review budget variances
+7. Clear items billing at $0
+8. Apply adjustments, credits and re-classes
+9. Export invoice lines and record invoice numbers
+10. Lock the month
 
 To re-run a month, unlock it, import the corrected file (it replaces only the weeks in that file), redo any manual ledger corrections for those weeks, export again and lock.
 
@@ -36,8 +37,11 @@ Set under **Rules and change log**:
 | Charge | Formula |
 |---|---|
 | Overtime | OT hrs x (rate + supplement) x 1.5 x 1.45 |
+| Holiday worked | regular hrs worked on the holiday x (rate + supplement) x 0.5 x 1.45, on top of the ordinary regular hours |
 | Sick, vacation | hrs x rate x 1.45 |
 | Budget overage | hrs over budget for the month x rate x 1.15 x 1.3, or x a flat rate |
+
+Holidays are set under Rules > Billing rules. Dates are worked out for every year; each one is "Time and a half", "Ordinary day" or "Not decided" (bills as an ordinary day and shows as open in Month-end steps). Hours past 40 are already overtime and are not raised twice. Locking a month keeps the billing rules it was locked with.
 
 Property terms then remove what a building does not pay for (OT-only buildings, internal properties). Salaried employees' overtime is billed as regular hours. Overtime worked across several buildings is shared between the buildings that were over budget that week. Rates and budgets changed after a month is locked do not change that month.
 

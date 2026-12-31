@@ -663,6 +663,23 @@
     for (const k of Object.keys(recon)) recon[k] = r2(recon[k]);
     recon.skipped = r2(skipped);
     recon.diff = r2(recon.reportTotal - recon.worked - recon.pto - skipped);
+    for (const h of holidaysBetween(state.settings, parsed.from, parsed.to)) {
+      const n = parsed.punches.filter((p) => p.kind === "work" && p.date === h.date);
+      if (n.length && h.choice !== "no")
+        issues.push({
+          kind: h.choice ? "holiday" : "warn",
+          text:
+            h.name +
+            " (" +
+            fmtWeek(h.date) +
+            "): " +
+            r2(n.reduce((a, p) => a + p.hours, 0)) +
+            " hrs worked. " +
+            (h.choice
+              ? "Billed at time and a half."
+              : "Decide under Billing rules whether it is paid at time and a half. Until then it bills as an ordinary day."),
+        });
+    }
     const cover = parsed.punches.filter((p) => p.cover).length;
     if (cover)
       issues.push({
@@ -808,9 +825,73 @@
     manual: { label: "Manual adjustment", sign: 1 },
   };
 
+  /* ---------- holidays ---------- */
+  // nth weekday of a month (n = -1 for the last one)
+  const nth = (y, m, dow, n) => {
+    const d = n > 0 ? new Date(Date.UTC(y, m - 1, 1)) : new Date(Date.UTC(y, m, 0));
+    while (d.getUTCDay() !== dow) d.setUTCDate(d.getUTCDate() + (n > 0 ? 1 : -1));
+    if (n > 0) d.setUTCDate(d.getUTCDate() + 7 * (n - 1));
+    return iso(d);
+  };
+  const HOLIDAYS = [
+    ["newyear", "New Year's Day", (y) => y + "-01-01"],
+    ["mlk", "Martin Luther King Jr. Day", (y) => nth(y, 1, 1, 3)],
+    ["presidents", "Presidents' Day", (y) => nth(y, 2, 1, 3)],
+    ["memorial", "Memorial Day", (y) => nth(y, 5, 1, -1)],
+    ["juneteenth", "Juneteenth", (y) => y + "-06-19"],
+    ["july4", "Independence Day", (y) => y + "-07-04"],
+    ["labor", "Labor Day", (y) => nth(y, 9, 1, 1)],
+    ["columbus", "Columbus Day", (y) => nth(y, 10, 1, 2)],
+    ["veterans", "Veterans Day", (y) => y + "-11-11"],
+    ["thanksgiving", "Thanksgiving", (y) => nth(y, 11, 4, 4)],
+    ["christmas", "Christmas Day", (y) => y + "-12-25"],
+  ];
+  // choice: "bill" = time and a half, "no" = ordinary day, "" = not decided yet
+  function holidaysBetween(settings, from, to) {
+    const out = [];
+    for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++)
+      for (const [key, name, date] of HOLIDAYS) out.push({ key, name, date: date(y), choice: (settings.holidays || {})[key] || "" });
+    for (const h of settings.holidayDates || []) out.push({ key: h.id, name: h.name, date: h.date, choice: "bill", custom: true });
+    return out.filter((h) => h.date >= from && h.date <= to).sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+  const weekStart = (sat) => {
+    const d = fromISO(sat);
+    d.setUTCDate(d.getUTCDate() - 6);
+    return iso(d);
+  };
+  function monthHolidays(settings, month) {
+    const s = saturdays(month);
+    return holidaysBetween(settings, weekStart(s[0]), s[s.length - 1]);
+  }
+  // a locked month keeps the billing rules it was locked with
+  function settingsFor(state, month) {
+    const p = (state.periods || {})[month];
+    return p && p.status === "locked" && p.rules ? p.rules : state.settings;
+  }
+  // hours worked on a date by people paid by the hour
+  function workedOn(state, date) {
+    const w = weekEnding(date),
+      salaried = new Set(state.employees.filter((e) => e.salaried).map((e) => e.id));
+    let hours = 0;
+    const people = new Set();
+    for (const r of (state.weeks[w] || { rows: [] }).rows) {
+      const h = (r.days || {})[date] || 0;
+      if (h > 0 && !salaried.has(r.empId)) {
+        hours += h;
+        people.add(r.empId);
+      }
+    }
+    return {
+      loaded: !!state.weeks[w],
+      daily: (state.weeks[w] || { rows: [] }).rows.some((r) => r.days),
+      hours: r2(hours),
+      people: people.size,
+    };
+  }
+
   function calc(state, month, week) {
     const ix = index(state),
-      S = state.settings,
+      S = settingsFor(state, month),
       wks = week ? [week] : weeksIn(state, month),
       nW = wks.length;
     const blines = state.budgetLines.map((b) => asOf(b, month)).filter((b) => !b.missing);
@@ -834,6 +915,32 @@
         rateHrs: 0,
       });
     const rows = [];
+    const holidays = wks.flatMap((w) => holidaysBetween(S, weekStart(w), w)),
+      paidDays = holidays.filter((h) => h.choice === "bill"),
+      holFull = S.holidayMode === "full";
+    // Holiday hours an employee worked before passing 40. Hours past 40 are already overtime, so they are not raised twice.
+    const holShare = new Map();
+    for (const w of paidDays.length ? wks : []) {
+      const dates = paidDays.map((h) => h.date).filter((d) => d <= w && d >= weekStart(w));
+      if (!dates.length) continue;
+      const by = new Map();
+      for (const r of state.weeks[w].rows) {
+        const e = by.get(r.empId) || { days: {}, ot: 0 };
+        by.set(r.empId, e);
+        e.ot += r.ot;
+        for (const d in r.days || {}) e.days[d] = (e.days[d] || 0) + r.days[d];
+      }
+      for (const [id, e] of by) {
+        if (e.ot <= 0.004) continue;
+        const ds = Object.keys(e.days).sort();
+        let left = Math.max(ds.reduce((a, d) => a + e.days[d], 0) - e.ot, 0);
+        for (const d of ds) {
+          const n = Math.min(e.days[d], left);
+          left -= n;
+          if (dates.includes(d)) holShare.set(id + "|" + d, e.days[d] ? n / e.days[d] : 0);
+        }
+      }
+    }
     for (const w of wks)
       for (const r0 of state.weeks[w].rows) {
         const r = r0,
@@ -849,6 +956,21 @@
           sickPay = r.sick * reg,
           vacPay = r.vac * reg,
           emPay = r.emerg * reg;
+        // hours worked on a paid holiday, not counting overtime hours, which are already at time and a half
+        const inWeek = paidDays.filter(
+            (h, i) => h.date <= w && h.date >= weekStart(w) && paidDays.findIndex((z) => z.date === h.date) === i,
+          ),
+          holRaw =
+            !inWeek.length || sal
+              ? 0
+              : r.hol != null
+                ? +r.hol
+                : inWeek.reduce((a, h) => {
+                    const s = holShare.get(r.empId + "|" + h.date);
+                    return a + ((r.days || {})[h.date] || 0) * (s == null ? 1 : s);
+                  }, 0),
+          holHrs = r2(Math.min(holRaw, r.reg)),
+          holPay = holHrs * (holFull ? S.otMult : S.otMult - 1) * both;
         const x = {
           ...r,
           week: w,
@@ -857,11 +979,13 @@
           otBill: otPay * bm,
           sickBill: sickPay * bm,
           vacBill: vacPay * bm,
+          holHrs,
+          holBill: holPay * bm,
           emergBill: r.emerg * (offRate.has(r.propId) ? offRate.get(r.propId) : S.emergRate),
-          cost: (otPay + sickPay + vacPay + emPay) * S.burden,
+          cost: (otPay + sickPay + vacPay + emPay + holPay) * S.burden,
           regCost: r.reg * both * S.burden,
         };
-        x.budgetHrs = r.reg + (r.position === "Off Hours" || sal ? r.ot : 0);
+        x.budgetHrs = r2(r.reg - (holFull ? holHrs : 0)) + (r.position === "Off Hours" || sal ? r.ot : 0);
         x.otBillHrs = otB;
         if (sal && r.ot) x.salaried = true;
         rows.push(x);
@@ -902,6 +1026,8 @@
         ot: 0,
         sick: 0,
         vac: 0,
+        hol: 0,
+        holHrs: 0,
         emerg: 0,
         excl: 0,
         adj: 0,
@@ -964,8 +1090,10 @@
       P.ot += x.otBill;
       P.sick += x.sickBill;
       P.vac += x.vacBill;
+      P.hol += x.holBill;
+      P.holHrs += x.holHrs;
       P.emerg += x.emergBill;
-      if (x.missing && (x.otBillHrs || x.sick || x.vac)) P.missing++;
+      if (x.missing && (x.otBillHrs || x.sick || x.vac || x.holHrs)) P.missing++;
     }
     const per = (!week && state.periods && state.periods[month]) || { adjustments: [], invoices: {} };
     for (const a of per.adjustments || []) {
@@ -984,6 +1112,8 @@
       ot: 0,
       sick: 0,
       vac: 0,
+      hol: 0,
+      holHrs: 0,
       emerg: 0,
       excl: 0,
       adj: 0,
@@ -992,9 +1122,9 @@
     };
     const list = [];
     for (const P of props.values()) {
-      for (const k of ["ot", "sick", "vac", "emerg", "over", "adj", "reclass"]) P[k] = r2(P[k]);
+      for (const k of ["ot", "sick", "vac", "hol", "holHrs", "emerg", "over", "adj", "reclass"]) P[k] = r2(P[k]);
       P.variance = r2(P.actual - P.budget);
-      P.gross = P.ot + P.sick + P.vac + P.emerg + P.over;
+      P.gross = P.ot + P.sick + P.vac + P.hol + P.emerg + P.over;
       P.excl = P.prop.internal ? -P.gross : P.prop.billSickVac === false ? -(P.sick + P.vac) : 0;
       P.exclWhy = P.prop.internal ? "Internal - not billed" : P.prop.billSickVac === false ? "OT only - sick and vacation not billed" : "";
       P.total = r2(P.gross + P.excl + P.adj);
@@ -1008,11 +1138,24 @@
       list.push(P);
     }
     list.sort((a, b) => a.prop.name.localeCompare(b.prop.name, undefined, { numeric: true }));
-    return { month, week: week || "", weeks: wks, nW, props: list, rows, lines: [...lines.values()], tot, period: per, ix };
+    return {
+      month,
+      week: week || "",
+      weeks: wks,
+      nW,
+      props: list,
+      rows,
+      lines: [...lines.values()],
+      tot,
+      period: per,
+      ix,
+      rules: S,
+      holidays,
+    };
   }
 
   function exportLines(state, c) {
-    const S = state.settings,
+    const S = c.rules || state.settings,
       d = c.weeks.length ? c.weeks[c.weeks.length - 1] : "",
       memo = monthName(c.month);
     const out = [
@@ -1054,6 +1197,18 @@
         push("Sick bill-back", "Sick time - " + memo, P.sick);
         push("Vacation bill-back", "Vacation time - " + memo, P.vac);
       }
+      push(
+        "Holiday time and a half",
+        r2(P.holHrs) +
+          " hrs worked on " +
+          c.holidays
+            .filter((h) => h.choice === "bill")
+            .map((h) => h.name)
+            .join(", ") +
+          " - " +
+          memo,
+        P.hol,
+      );
       push("Emergency / off hours", "Off-hours emergency - " + memo, P.emerg);
       for (const L of P.lines)
         push(
@@ -1095,6 +1250,11 @@
     asOf,
     keepPrior,
     saturdays,
+    HOLIDAYS,
+    holidaysBetween,
+    monthHolidays,
+    workedOn,
+    settingsFor,
     r2,
     norm,
     uid,

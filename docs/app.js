@@ -629,7 +629,8 @@ function Drill({ P, c, names }) {
       });
     const g = by.get(k);
     for (const h of OM.HOURS) g[h] += r[h];
-    g.bill += r.otBill + r.sickBill + r.vacBill + r.emergBill;
+    g.bill += r.otBill + r.sickBill + r.vacBill + r.holBill + r.emergBill;
+    if (r.holHrs) g.notes.push(r.holHrs.toFixed(2) + " hrs on a holiday at time and a half.");
     if (r.salaried && !g.notes.includes("Salaried: OT billed as regular")) g.notes.push("Salaried: OT billed as regular");
     g.wk[r.week] = (g.wk[r.week] || 0) + r.reg + r.ot;
     if (r.why) g.notes.push(r.why);
@@ -1378,6 +1379,9 @@ function Ledger({ ctx }) {
       "Edited timesheet row",
       names.emp(r.empId) + " at " + names.prop(r.propId) + ", week ending " + OM.fmtWeek(r.week) + ": " + what,
     );
+  // shown only when the period holds a holiday billed at time and a half
+  const holCol = c.holidays.some((x) => x.choice === "bill");
+  const holWeek = (w) => c.holidays.some((x) => x.choice === "bill" && OM.weekEnding(x.date) === w);
   const tot = rows.reduce(
     (a, r) => {
       OM.HOURS.forEach((h) => (a[h] += r[h]));
@@ -1489,6 +1493,12 @@ function Ledger({ ctx }) {
             React.createElement("th", { className: "n" }, "Other PTO"),
             React.createElement("th", { className: "n" }, "Emergency"),
             React.createElement("th", { className: "n" }, "Total"),
+            holCol &&
+              React.createElement(
+                "th",
+                { className: "n", title: "Regular hours worked on a holiday. Part of Regular, not extra hours." },
+                "Of which holiday",
+              ),
             React.createElement("th", { className: "n" }, "Rate"),
             React.createElement("th", null, "Flags and notes"),
             React.createElement("th", null),
@@ -1556,6 +1566,19 @@ function Ledger({ ctx }) {
                 ),
               ),
               React.createElement("td", { className: "n font-semibold" }, hrs(r.reg + r.ot + r.sick + r.vac + r.other + r.emerg)),
+              holCol &&
+                React.createElement(
+                  "td",
+                  { className: "n", style: { width: 70 } },
+                  holWeek(r.week) &&
+                    React.createElement(Edit, {
+                      num: true,
+                      value: r.holHrs,
+                      disabled: !edit,
+                      title: "Regular hours worked on the holiday",
+                      onCommit: (v) => set(r, { hol: Math.max(0, OM.r2(v)) }, "holiday hours " + r.holHrs + " to " + v),
+                    }),
+                ),
               React.createElement(
                 "td",
                 { className: "n" },
@@ -1650,6 +1673,7 @@ function Ledger({ ctx }) {
             ),
             OM.HOURS.map((h) => React.createElement("td", { key: h, className: "n" }, hrs(tot[h]))),
             React.createElement("td", { className: "n" }, hrs(OM.HOURS.reduce((a, h) => a + tot[h], 0))),
+            holCol && React.createElement("td", { className: "n" }, hrs(rows.reduce((a, r) => a + r.holHrs, 0))),
             React.createElement("td", { colSpan: 3 }),
           ),
         ),
@@ -1676,8 +1700,15 @@ function SplitModal({ r, ctx, propOpts, onClose }) {
             rows.push(x);
             continue;
           }
-          rows.push({ ...x, reg: OM.r2(x.reg - a), ot: OM.r2(x.ot - b), edited: true, editedBy: ctx.who.name });
+          // the daily hours, used for holidays, move in the same proportion
+          const k = x.reg + x.ot > 0 ? (a + b) / (x.reg + x.ot) : 0;
+          const part = (f) => ({
+            ...(x.days ? { days: Object.fromEntries(Object.entries(x.days).map(([d, v]) => [d, v * f])) } : {}),
+            ...(x.hol != null ? { hol: OM.r2(x.hol * f) } : {}),
+          });
+          rows.push({ ...x, ...part(1 - k), reg: OM.r2(x.reg - a), ot: OM.r2(x.ot - b), edited: true, editedBy: ctx.who.name });
           rows.push({
+            ...part(k),
             id: OM.uid("r"),
             empId: x.empId,
             propId: to,
@@ -1776,6 +1807,11 @@ function SplitModal({ r, ctx, propOpts, onClose }) {
     ),
   );
 }
+// locking a month also keeps the billing rules in force, so changing them later does not move invoiced figures
+const lockPeriod = (p, s, locked) => {
+  const { rules, ...rest } = p;
+  return locked ? { ...rest, status: "open" } : { ...rest, status: "locked", rules: s.settings };
+};
 function Billback({ ctx }) {
   const { state, can, names, locked, month } = ctx;
   const c = ctx.cm;
@@ -1794,7 +1830,7 @@ function Billback({ ctx }) {
     ctx.update(
       (s) => {
         const p = s.periods[month] || { status: "open", adjustments: [], invoices: {} };
-        return { ...s, periods: { ...s.periods, [month]: fn(p) } };
+        return { ...s, periods: { ...s.periods, [month]: fn(p, s) } };
       },
       action,
       detail,
@@ -1811,7 +1847,7 @@ function Billback({ ctx }) {
   };
   if (!c.weeks.length) return React.createElement(Empty, { ctx });
   const openItems =
-    c.rows.filter((r) => r.missing && (r.ot || r.sick || r.vac)).length + c.lines.filter((L) => L.flag === "Needs rate").length;
+    c.rows.filter((r) => r.missing && (r.ot || r.sick || r.vac || r.holHrs)).length + c.lines.filter((L) => L.flag === "Needs rate").length;
   return React.createElement(
     "div",
     { className: "flex flex-col h-full min-h-0" },
@@ -1821,6 +1857,7 @@ function Billback({ ctx }) {
       React.createElement(Stat, { label: "Overtime", value: money(t.ot), sub: t.otHrs.toFixed(1) + " hrs" }),
       React.createElement(Stat, { label: "Sick", value: money(t.sick) }),
       React.createElement(Stat, { label: "Vacation", value: money(t.vac) }),
+      React.createElement(Stat, { label: "Holiday", value: money(t.hol), sub: t.holHrs.toFixed(1) + " hrs worked" }),
       React.createElement(Stat, { label: "Emergency", value: money(t.emerg) }),
       React.createElement(Stat, { label: "Budget overage", value: money(t.over), sub: t.overHrs.toFixed(1) + " hrs" }),
       React.createElement(Stat, { label: "Not billed", value: money(t.excl), sub: "By property terms" }),
@@ -1853,11 +1890,7 @@ function Billback({ ctx }) {
               className: "btn",
               disabled: !can.billback || (locked && !ctx.can.master),
               onClick: () =>
-                setPeriod(
-                  (p) => ({ ...p, status: locked ? "open" : "locked" }),
-                  locked ? "Unlocked period" : "Locked period",
-                  OM.monthName(month),
-                ),
+                setPeriod((p, s) => lockPeriod(p, s, locked), locked ? "Unlocked period" : "Locked period", OM.monthName(month)),
             },
             React.createElement(Icon, { n: locked ? "Unlock" : "Lock" }),
             locked ? "Unlock month" : "Lock month",
@@ -1898,6 +1931,7 @@ function Billback({ ctx }) {
             React.createElement("th", { className: "n" }, "Overtime"),
             React.createElement("th", { className: "n" }, "Sick"),
             React.createElement("th", { className: "n" }, "Vacation"),
+            React.createElement("th", { className: "n" }, "Holiday"),
             React.createElement("th", { className: "n" }, "Emergency"),
             React.createElement("th", { className: "n" }, "Not billed"),
             React.createElement("th", { className: "n" }, "Adjustments"),
@@ -1927,6 +1961,7 @@ function Billback({ ctx }) {
                 React.createElement("td", { className: "n" }, moneyZ(P.ot)),
                 React.createElement("td", { className: "n" }, moneyZ(P.sick)),
                 React.createElement("td", { className: "n" }, moneyZ(P.vac)),
+                React.createElement("td", { className: "n", title: P.holHrs ? P.holHrs + " hrs worked on a holiday" : "" }, moneyZ(P.hol)),
                 React.createElement("td", { className: "n" }, moneyZ(P.emerg)),
                 React.createElement("td", { className: "n", title: P.exclWhy }, moneyZ(P.excl)),
                 React.createElement("td", { className: "n" }, moneyZ(P.adj)),
@@ -1970,7 +2005,7 @@ function Billback({ ctx }) {
                   null,
                   React.createElement(
                     "td",
-                    { colSpan: 13, className: "!p-0" },
+                    { colSpan: 14, className: "!p-0" },
                     React.createElement(BillDetail, { P, ctx, edit, setPeriod }),
                   ),
                 ),
@@ -1990,6 +2025,7 @@ function Billback({ ctx }) {
             React.createElement("td", { className: "n" }, money(t.ot)),
             React.createElement("td", { className: "n" }, money(t.sick)),
             React.createElement("td", { className: "n" }, money(t.vac)),
+            React.createElement("td", { className: "n" }, money(t.hol)),
             React.createElement("td", { className: "n" }, money(t.emerg)),
             React.createElement("td", { className: "n" }, money(t.excl)),
             React.createElement("td", { className: "n" }, money(t.adj)),
@@ -3538,7 +3574,7 @@ function Steps({ ctx }) {
   const overProps = c.props.filter((P) => P.overHrs > 0).length,
     zero = c.props.filter((P) => P.zero).length;
   const needRate = c.lines.filter((L) => L.flag === "Needs rate").length,
-    rowsNoRate = c.rows.filter((r) => r.missing && (r.ot || r.sick || r.vac)).length;
+    rowsNoRate = c.rows.filter((r) => r.missing && (r.ot || r.sick || r.vac || r.holHrs)).length;
   const toBill = c.props.filter((P) => P.total > 0.004),
     numbered = toBill.filter((P) => P.invoice.no).length,
     adj = (per.adjustments || []).length;
@@ -3559,12 +3595,14 @@ function Steps({ ctx }) {
     ctx.update(
       (s) => {
         const p = s.periods[month] || { status: "open", adjustments: [], invoices: {} };
-        return { ...s, periods: { ...s.periods, [month]: { ...p, status: locked ? "open" : "locked" } } };
+        return { ...s, periods: { ...s.periods, [month]: lockPeriod(p, s, locked) } };
       },
       locked ? "Unlocked period" : "Locked period",
       OM.monthName(month),
     );
   const n = (k, one, many) => k + " " + (k === 1 ? one : many);
+  const monthHols = OM.monthHolidays(OM.settingsFor(state, month), month),
+    undecided = monthHols.filter((x) => !x.choice);
   const S = [
     {
       key: "prep",
@@ -3595,6 +3633,34 @@ function Steps({ ctx }) {
           : ".") +
         " During import you match any site or employee name the app does not recognize, and the hours must tie to the report total before you commit.",
       links: [["import", "Import timesheets"]],
+    },
+    {
+      key: "holidays",
+      who: "Controller",
+      perm: "settings",
+      title: "Confirm this month's holidays",
+      done: !undecided.length,
+      attn: undecided.length > 0,
+      text: !monthHols.length
+        ? "No holidays fall in this month."
+        : monthHols
+            .map((x) => {
+              const w = OM.workedOn(state, x.date);
+              return (
+                x.name +
+                " (" +
+                OM.fmtWeek(x.date).replace(/\/\d{4}$/, "") +
+                "): " +
+                (x.choice === "bill"
+                  ? "time and a half"
+                  : x.choice === "no"
+                    ? "ordinary day"
+                    : "not decided, so it is billing as an ordinary day") +
+                (w.hours ? ", " + w.hours.toFixed(1) + " hrs worked by " + w.people + " people" : "")
+              );
+            })
+            .join(". ") + ".",
+      links: [["rules", "Billing rules"]],
     },
     {
       key: "setup",
@@ -3842,7 +3908,205 @@ function Steps({ ctx }) {
     React.createElement(
       "p",
       { className: "text-mute mt-2" },
-      "Steps 2, 3, 6, 8 and 9 tick themselves off from the data. The others are a judgement, so the person responsible signs them off. Every sign-off is recorded in the change log.",
+      "Steps 2, 3, 4, 7, 9 and 10 tick themselves off from the data. The others are a judgement, so the person responsible signs them off. Every sign-off is recorded in the change log.",
+    ),
+  );
+}
+function Holidays({ ctx, edit }) {
+  const { state } = ctx,
+    S = state.settings;
+  const [f, setF] = useState({ date: "", name: "" });
+  const today = new Date().toISOString().slice(0, 10);
+  const save = (patch, detail) =>
+    ctx.update((s) => ({ ...s, settings: { ...s.settings, ...patch(s.settings) } }), "Changed holiday rules", detail);
+  const choose = (key, name, v) =>
+    save(
+      (x) => ({ holidays: { ...(x.holidays || {}), [key]: v } }),
+      name + ": " + (v === "bill" ? "time and a half" : v === "no" ? "ordinary day" : "not decided"),
+    );
+  // what billing each loaded holiday at time and a half adds to its month
+  const info = useMemo(() => {
+    const out = {};
+    const weeks = Object.keys(state.weeks).sort();
+    if (!weeks.length) return out;
+    const years = [...new Set(weeks.map((w) => w.slice(0, 4)))];
+    for (const [key, , at] of OM.HOLIDAYS)
+      for (const y of years) {
+        const date = at(+y),
+          w = OM.workedOn(state, date);
+        if (!w.loaded) continue;
+        const month = OM.monthOf(OM.weekEnding(date)),
+          total = (v) => {
+            const st = {
+              ...state,
+              periods: { ...state.periods, [month]: undefined },
+              settings: { ...S, holidays: { ...(S.holidays || {}), [key]: v } },
+            };
+            return OM.calc(st, month).tot.total;
+          };
+        out[key] = { date, ...w, adds: OM.r2(total("bill") - total("no")), locked: OM.weekLocked(state, OM.weekEnding(date)) };
+      }
+    return out;
+  }, [state]);
+  const next = (at) => {
+    const y = +today.slice(0, 4);
+    return at(y) >= today ? at(y) : at(y + 1);
+  };
+  const day = (d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(d + "T00:00:00Z").getUTCDay()] + " " + OM.fmtWeek(d);
+  const customs = S.holidayDates || [];
+  return h(
+    "section",
+    { id: "holidays", className: "bg-panel border border-line rounded", style: { gridColumn: "1 / -1" } },
+    h("div", { className: "px-3 py-1.5 border-b border-line font-semibold" }, "Holidays at time and a half"),
+    h(
+      "div",
+      { className: "overflow-auto" },
+      h(
+        "table",
+        { className: "tbl" },
+        h(
+          "thead",
+          null,
+          h(
+            "tr",
+            null,
+            h("th", null, "Holiday"),
+            h("th", null, "Next date"),
+            h("th", null, "Last one on file"),
+            h("th", { className: "n" }, "Hours worked"),
+            h("th", { className: "n" }, "Time and a half adds"),
+            h("th", null, "Treat as"),
+          ),
+        ),
+        h(
+          "tbody",
+          null,
+          OM.HOLIDAYS.map(([key, name, at]) => {
+            const i = info[key],
+              v = (S.holidays || {})[key] || "";
+            return h(
+              "tr",
+              { key, className: "row" },
+              h("td", { className: "font-semibold whitespace-nowrap" }, name),
+              h("td", { className: "whitespace-nowrap" }, day(next(at))),
+              h("td", { className: "whitespace-nowrap text-mute" }, i ? day(i.date) + (i.locked ? " (month locked)" : "") : "-"),
+              h("td", { className: "n" }, i ? (i.daily ? hrs(i.hours) : "No daily hours") : "-"),
+              h("td", { className: "n" }, i && i.daily ? moneyZ(i.adds) : "-"),
+              h(
+                "td",
+                { style: { width: 190 } },
+                h(Sel, {
+                  id: "hol-" + key,
+                  className: "!w-44" + (v ? "" : " text-warn"),
+                  value: v,
+                  disabled: !edit,
+                  onChange: (x) => choose(key, name, x),
+                  options: [
+                    ["", "Not decided"],
+                    ["bill", "Time and a half"],
+                    ["no", "Ordinary day"],
+                  ],
+                }),
+              ),
+            );
+          }),
+          customs.map((x) =>
+            h(
+              "tr",
+              { key: x.id, className: "row" },
+              h("td", { className: "font-semibold" }, x.name),
+              h("td", { className: "whitespace-nowrap" }, day(x.date)),
+              h("td", { className: "text-mute" }, "One date only"),
+              h("td", { className: "n" }, hrs(OM.workedOn(state, x.date).hours)),
+              h("td", { className: "n" }, "-"),
+              h(
+                "td",
+                null,
+                "Time and a half ",
+                edit &&
+                  h(
+                    "button",
+                    {
+                      className: "btn !py-0.5",
+                      title: "Remove " + x.name,
+                      onClick: () =>
+                        save(
+                          (y) => ({ holidayDates: (y.holidayDates || []).filter((z) => z.id !== x.id) }),
+                          "Removed " + x.name + ", " + OM.fmtWeek(x.date),
+                        ),
+                    },
+                    h(Icon, { n: "Trash2", s: 12 }),
+                  ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+    h(
+      "div",
+      { className: "p-3 space-y-2" },
+      edit &&
+        h(
+          "form",
+          {
+            className: "flex flex-wrap gap-2 items-end",
+            onSubmit: (e) => {
+              e.preventDefault();
+              if (!f.date || !f.name.trim()) return;
+              const x = { id: OM.uid("h"), date: f.date, name: f.name.trim() };
+              save((y) => ({ holidayDates: (y.holidayDates || []).concat(x) }), "Added " + x.name + ", " + OM.fmtWeek(x.date));
+              setF({ date: "", name: "" });
+            },
+          },
+          h(Field, {
+            label: "Another date",
+            id: "hol-date",
+            type: "date",
+            value: f.date,
+            onChange: (e) => setF({ ...f, date: e.target.value }),
+          }),
+          h(Field, {
+            label: "Name",
+            id: "hol-name",
+            placeholder: "Christmas Eve",
+            value: f.name,
+            onChange: (e) => setF({ ...f, name: e.target.value }),
+          }),
+          h("button", { id: "hol-add", type: "submit", className: "btn" }, h(Icon, { n: "Plus" }), "Add date"),
+        ),
+      [
+        [
+          "premium",
+          "Bill the extra half only (recommended)",
+          "The hours stay in the building's regular hours and count against its budget. The bill adds hours x rate x 0.5 x the bill-back multiplier.",
+        ],
+        [
+          "full",
+          "Bill the whole time and a half",
+          "The hours come out of regular hours and no longer count against the budget. The bill is hours x rate x 1.5 x the bill-back multiplier, like overtime.",
+        ],
+      ].map(([k, l, d]) =>
+        h(
+          "label",
+          { key: k, className: "flex gap-2 items-start" },
+          h("input", {
+            type: "radio",
+            name: "holm",
+            id: "holm-" + k,
+            className: "mt-0.5",
+            disabled: !edit,
+            checked: (S.holidayMode || "premium") === k,
+            onChange: () => save(() => ({ holidayMode: k }), "Holiday billing: " + l),
+          }),
+          h("span", null, h("span", { className: "font-semibold" }, l), h("br"), h("span", { className: "text-mute" }, d)),
+        ),
+      ),
+      h(
+        "p",
+        { className: "text-mute border-t border-line pt-2", style: { maxWidth: "95ch" } },
+        "Dates are worked out for every year. Hours already counted as overtime are not raised a second time, and salaried staff are left out. Choices apply to every month that is not locked.",
+      ),
     ),
   );
 }
@@ -3981,6 +4245,7 @@ function Admin({ ctx }) {
             ),
           ),
         ),
+        React.createElement(Holidays, { ctx, edit }),
         React.createElement(
           "section",
           { className: "bg-panel border border-line rounded" },
